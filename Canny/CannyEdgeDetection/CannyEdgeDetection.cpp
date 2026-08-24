@@ -478,22 +478,26 @@ FrameTiming processCanny(
 
     for (int y = 1; y < nms.rows - 1; y++)
     {
+        uchar* tRow = thresholdResult.ptr(y);
+        float* nRow = nms.ptr<float>(y);
+        /*uchar* nRow = nms.ptr(y);*/
+
         for (int x = 1; x < nms.cols - 1; x++)
         {
-            float value = nms.at<float>(y, x);
+            float value = nRow[x];
 
             if (value >= ht)
             {
-                thresholdResult.at<unsigned char>(y, x) = STRONG;
+                tRow[x] = STRONG;
                 q.push({ y, x });
             }
             else if (value >= lt)
             {
-                thresholdResult.at<unsigned char>(y, x) = WEAK;
+                tRow[x] = WEAK;
             }
             else
             {
-                thresholdResult.at<unsigned char>(y, x) = 0;
+                tRow[x] = 0;
             }
         }
     }
@@ -531,10 +535,11 @@ FrameTiming processCanny(
 
     for (int y = 0; y < edges.rows; y++)
     {
+        uchar* row = edges.ptr(y);
         for (int x = 0; x < edges.cols; x++)
         {
-            if (edges.at<unsigned char>(y, x) != STRONG)
-                edges.at<unsigned char>(y, x) = 0;
+            if (row[x] != STRONG)
+                row[x] = 0;
         }
     }
 
