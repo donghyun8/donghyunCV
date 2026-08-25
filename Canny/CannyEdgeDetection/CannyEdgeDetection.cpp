@@ -345,12 +345,31 @@ FrameTiming processCanny(
         Scalar(0)
     );
 
-    Mat angle(
+    Mat direction(
         gray.rows,
         gray.cols,
-        CV_32FC1,
+        CV_8UC1,
         Scalar(0)
     );
+
+
+    enum direction : uchar
+    {
+        DIR_0 = 0,
+        DIR_45 = 1,
+        DIR_90 = 2,
+        DIR_135 = 3
+    };
+
+    constexpr float TAN_22_5 = 0.41421356f;
+    constexpr float TAN_67_5 = 2.41421356f;
+
+    //Mat angle(
+    //    gray.rows,
+    //    gray.cols,
+    //    CV_32FC1,
+    //    Scalar(0)
+    //);
 
     for (int y = 0; y < gray.rows; y++)
     {
@@ -358,28 +377,43 @@ FrameTiming processCanny(
         const short* gyRow = gy.ptr<short>(y);
 
         float* magRow = magnitude.ptr<float>(y);
-        float* angleRow = angle.ptr<float>(y);
+        uchar* dirRow = direction.ptr(y);
 
         for (int x = 0; x < gray.cols; x++)
         {
             float sx = static_cast<float>(gxRow[x]);
             float sy = static_cast<float>(gyRow[x]);
-
+            
             float mag = sqrt(
                 sx * sx +
                 sy * sy
             );
 
-            float theta =
-                atan2(sy, sx) *
-                180.0f /
-                CV_PI;
+            float ax = abs(sx);
+            float ay = abs(sy);
+            uchar dir;
 
-            if (theta < 0)
-                theta += 180.0f;
-
+            if (ax == 0.0f && ay == 0.0f)
+            {
+                dir = DIR_0;
+            }
+            else if (ay < TAN_22_5 * ax)
+            {
+                dir = DIR_0;
+            }
+            else if (ay >= TAN_67_5 * ax)
+            {
+                dir = DIR_90;
+            }
+            else {
+                if (sx * sy >= 0.0f)
+                    dir = DIR_45;
+                else
+                    dir = DIR_135;
+            }
+                
             magRow[x] = mag;
-            angleRow[x] = theta;
+            dirRow[x] = dir;
         }
     }
 
@@ -398,7 +432,7 @@ FrameTiming processCanny(
         const float* current = magnitude.ptr<float>(y);
         const float* next = magnitude.ptr<float>(y + 1);
         float* dst = nms.ptr<float>(y);
-        const float* theta = angle.ptr<float>(y);
+        const uchar* dir = direction.ptr<uchar>(y);
 
         for (int x = 1; x < gray.cols - 1; x++)
         {
@@ -408,43 +442,68 @@ FrameTiming processCanny(
             float neighbor1 = 0.0f;
             float neighbor2 = 0.0f;
 
-            if (
-                (theta[x] >= 0.0f && theta[x] < 22.5f) ||
-                (theta[x] >= 157.5f && theta[x] <= 180.0f)
-                )
+            switch (dir[x])
             {
+            case DIR_0:
                 neighbor1 = current[x - 1];
                 neighbor2 = current[x + 1];
-                //neighbor1 = magnitude.at<float>(y, x - 1);
-                //neighbor2 = magnitude.at<float>(y, x + 1);
-            }
-            else if (
-                theta[x] >= 22.5f &&
-                theta[x] < 67.5f
-                )
-            {
+                break;
+
+            case DIR_45:
                 neighbor1 = prev[x - 1];
                 neighbor2 = next[x + 1];
-                //neighbor1 = magnitude.at<float>(y - 1, x - 1);
-                //neighbor2 = magnitude.at<float>(y + 1, x + 1);
-            }
-            else if (
-                theta[x] >= 67.5f &&
-                theta[x] < 112.5f
-                )
-            {
+                break; 
+
+            case DIR_90:
                 neighbor1 = prev[x];
                 neighbor2 = next[x];
-                //neighbor1 = magnitude.at<float>(y - 1, x);
-                //neighbor2 = magnitude.at<float>(y + 1, x);
-            }
-            else
-            {
+                break;
+
+            case DIR_135:
                 neighbor1 = prev[x + 1];
                 neighbor2 = next[x - 1];
-                //neighbor1 = magnitude.at<float>(y - 1, x + 1);
-                //neighbor2 = magnitude.at<float>(y + 1, x - 1);
+                break;
             }
+            
+
+
+            //if (
+            //    (theta[x] >= 0.0f && theta[x] < 22.5f) ||
+            //    (theta[x] >= 157.5f && theta[x] <= 180.0f)
+            //    )
+            //{
+            //    neighbor1 = current[x - 1];
+            //    neighbor2 = current[x + 1];
+            //    //neighbor1 = magnitude.at<float>(y, x - 1);
+            //    //neighbor2 = magnitude.at<float>(y, x + 1);
+            //}
+            //else if (
+            //    theta[x] >= 22.5f &&
+            //    theta[x] < 67.5f
+            //    )
+            //{
+            //    neighbor1 = prev[x - 1];
+            //    neighbor2 = next[x + 1];
+            //    //neighbor1 = magnitude.at<float>(y - 1, x - 1);
+            //    //neighbor2 = magnitude.at<float>(y + 1, x + 1);
+            //}
+            //else if (
+            //    theta[x] >= 67.5f &&
+            //    theta[x] < 112.5f
+            //    )
+            //{
+            //    neighbor1 = prev[x];
+            //    neighbor2 = next[x];
+            //    //neighbor1 = magnitude.at<float>(y - 1, x);
+            //    //neighbor2 = magnitude.at<float>(y + 1, x);
+            //}
+            //else
+            //{
+            //    neighbor1 = prev[x + 1];
+            //    neighbor2 = next[x - 1];
+            //    //neighbor1 = magnitude.at<float>(y - 1, x + 1);
+            //    //neighbor2 = magnitude.at<float>(y + 1, x - 1);
+            //}
 
             if (
                 current[x] >= neighbor1 &&
@@ -619,7 +678,7 @@ FrameTiming processCanny(
 
 int main()
 {
-    constexpr bool BENCHMARK_MODE = false;
+    constexpr bool BENCHMARK_MODE = true;
     constexpr bool DEBUG_VIEW = false;
 
     constexpr int INPUT_WIDTH = 640;
