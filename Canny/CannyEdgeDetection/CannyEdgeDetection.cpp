@@ -364,12 +364,14 @@ FrameTiming processCanny(
     constexpr float TAN_22_5 = 0.41421356f;
     constexpr float TAN_67_5 = 2.41421356f;
 
-    //Mat angle(
-    //    gray.rows,
-    //    gray.cols,
-    //    CV_32FC1,
-    //    Scalar(0)
-    //);
+    Mat angle(
+        gray.rows,
+        gray.cols,
+        CV_32FC1,
+        Scalar(0)
+    );
+
+    auto g0 = Clock::now();
 
     for (int y = 0; y < gray.rows; y++)
     {
@@ -377,8 +379,10 @@ FrameTiming processCanny(
         const short* gyRow = gy.ptr<short>(y);
 
         float* magRow = magnitude.ptr<float>(y);
-        uchar* dirRow = direction.ptr(y);
+       /* uchar* dirRow = direction.ptr(y);*/
+        float* angRow = angle.ptr<float>(y);
 
+        #pragma loop(no_vector)
         for (int x = 0; x < gray.cols; x++)
         {
             float sx = static_cast<float>(gxRow[x]);
@@ -389,8 +393,77 @@ FrameTiming processCanny(
                 sy * sy
             );
 
+            /*float theta = atan2(sy, sx) * 180.0f / CV_PI;*/
+
+            float theta = 156.0f;
+            //float ax = abs(sx);
+            //float ay = abs(sy);
+            //uchar dir;
+
+            //if (ax == 0.0f && ay == 0.0f)
+            //{
+            //    dir = DIR_0;
+            //}
+            //else if (ay < TAN_22_5 * ax)
+            //{
+            //    dir = DIR_0;
+            //}
+            //else if (ay >= TAN_67_5 * ax)
+            //{
+            //    dir = DIR_90;
+            //}
+            //else {
+            //    if (sx * sy >= 0.0f)
+            //        dir = DIR_45;
+            //    else
+            //        dir = DIR_135;
+            //}
+                
+            magRow[x] = mag;
+            angRow[x] = theta;
+            /*dirRow[x] = dir;*/
+        }
+    }
+
+    auto g1 = Clock::now();
+
+    cout << getMs(g0, g1) << endl;
+
+    auto t4 = Clock::now();
+
+    Mat nms(
+        gray.rows,
+        gray.cols,
+        CV_32FC1,
+        Scalar(0)
+    );
+
+    for (int y = 1; y < gray.rows - 1; y++)
+    {
+        const float* prev = magnitude.ptr<float>(y - 1);
+        const float* current = magnitude.ptr<float>(y);
+        const float* next = magnitude.ptr<float>(y + 1);
+        float* dst = nms.ptr<float>(y);
+        const uchar* dir = direction.ptr<uchar>(y);
+
+        const short* gxRow = gx.ptr<short>(y);
+        const short* gyRow = gy.ptr<short>(y);
+        uchar* dirRow = direction.ptr(y);
+
+        for (int x = 1; x < gray.cols - 1; x++)
+        {
+            //float current = magnitude.at<float>(y, x);
+            //float theta = angle.at<float>(y, x);
+
+            float neighbor1 = 0.0f;
+            float neighbor2 = 0.0f;
+
+            float sx = static_cast<float>(gxRow[x]);
+            float sy = static_cast<float>(gyRow[x]);
+
             float ax = abs(sx);
             float ay = abs(sy);
+
             uchar dir;
 
             if (ax == 0.0f && ay == 0.0f)
@@ -411,38 +484,10 @@ FrameTiming processCanny(
                 else
                     dir = DIR_135;
             }
-                
-            magRow[x] = mag;
+
             dirRow[x] = dir;
-        }
-    }
 
-    auto t4 = Clock::now();
-
-    Mat nms(
-        gray.rows,
-        gray.cols,
-        CV_32FC1,
-        Scalar(0)
-    );
-
-    for (int y = 1; y < gray.rows - 1; y++)
-    {
-        const float* prev = magnitude.ptr<float>(y - 1);
-        const float* current = magnitude.ptr<float>(y);
-        const float* next = magnitude.ptr<float>(y + 1);
-        float* dst = nms.ptr<float>(y);
-        const uchar* dir = direction.ptr<uchar>(y);
-
-        for (int x = 1; x < gray.cols - 1; x++)
-        {
-            //float current = magnitude.at<float>(y, x);
-            //float theta = angle.at<float>(y, x);
-
-            float neighbor1 = 0.0f;
-            float neighbor2 = 0.0f;
-
-            switch (dir[x])
+            switch (dirRow[x])
             {
             case DIR_0:
                 neighbor1 = current[x - 1];
