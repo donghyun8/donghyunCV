@@ -732,6 +732,125 @@ After  : Mean 0.81 ms / P50 0.80 ms / P95 0.87 ms
 
 ---
 
+### 8-2. Row Pointer Optimization Complete
+
+Separable Gaussian 적용 이후, 아직 `Mat::at()` 기반 접근이 남아 있던 주요 Stage에 Row Pointer 접근을 추가로 적용했습니다.
+
+기존에는 각 Pixel 접근 시 다음과 같이 `Mat::at()`을 사용했습니다.
+
+```cpp
+float value = nms.at<float>(y, x);
+thresholdResult.at<uchar>(y, x) = STRONG;
+```
+
+이를 각 Row의 시작 주소를 한 번 얻은 뒤 직접 Indexing하는 형태로 변경했습니다.
+
+```cpp
+const float* src = nms.ptr<float>(y);
+uchar* dst = thresholdResult.ptr<uchar>(y);
+
+for (int x = 1; x < nms.cols - 1; ++x)
+{
+    float value = src[x];
+
+    if (value >= highThreshold)
+        dst[x] = STRONG;
+    else if (value >= lowThreshold)
+        dst[x] = WEAK;
+    else
+        dst[x] = 0;
+}
+```
+
+이번 단계에서는 기존에 적용되어 있던 Grayscale / Gaussian / Sobel에 이어 다음 Stage까지 Row Pointer 접근을 확장했습니다.
+
+```text
+Grayscale    : Row Pointer
+Gaussian     : Row Pointer
+Sobel        : Row Pointer
+Gradient     : Row Pointer
+NMS          : Row Pointer
+Threshold    : Row Pointer
+Cleanup      : Row Pointer
+```
+
+Hysteresis는 Queue 기반 BFS로 Strong Edge 주변의 불규칙한 위치를 탐색하므로, 연속적인 Row Scan을 수행하는 다른 Stage와 메모리 접근 패턴이 다릅니다.
+
+따라서 Hysteresis 내부의 일부 `Mat::at()` 접근은 유지했습니다.
+
+```text
+Sequential Full-frame Processing
+→ Row Pointer 적용
+
+Graph / Queue-based Irregular Traversal
+→ 기존 Mat::at() 유지
+```
+
+즉 이번 최적화의 목표는 모든 `Mat::at()` 호출을 제거하는 것이 아니라, **반복적이고 연속적인 Pixel 접근이 발생하는 Hot Loop의 Memory Access 비용을 줄이는 것**입니다.
+
+#### Benchmark Result
+
+Row Pointer 적용을 확장한 뒤 동일한 Fixed-video Benchmark를 다시 수행했습니다.
+
+```text
+Input       : 640x480 fixed video frames
+Frames      : 300
+Warm-up     : 1 full pass
+Measured    : 5 full passes
+Samples     : 1500 frames
+Decode / I/O: excluded
+Debug / GUI : excluded
+```
+
+| Stage | Mean (ms) | P50 (ms) | P95 (ms) |
+|---|---:|---:|---:|
+| Gray | 2.99 | 2.86 | 3.89 |
+| Gaussian | 0.85 | 0.82 | 1.18 |
+| Sobel | 7.02 | 6.79 | 8.35 |
+| Gradient | 10.30 | 10.09 | 11.83 |
+| NMS | **3.18** | **3.05** | **4.15** |
+| Threshold | **3.21** | **2.90** | **5.14** |
+| Hysteresis | 4.22 | 3.89 | 7.28 |
+| Cleanup | **0.37** | **0.35** | **0.47** |
+| **TOTAL** | **32.15** | **31.56** | **37.44** |
+
+```text
+Mean FPS      : 31.10 FPS
+30 FPS Budget : 33.33 ms/frame
+Mean Status   : PASS
+P95 Status    : FAIL (37.44 ms)
+```
+
+직전 Separable Gaussian 적용 후 Benchmark와 비교하면:
+
+| Metric | Before | After | Improvement |
+|---|---:|---:|---:|
+| Mean | 51.61 ms | 32.15 ms | -37.7% |
+| P50 | 50.88 ms | 31.56 ms | -38.0% |
+| P95 | 56.16 ms | 37.44 ms | -33.3% |
+| Mean FPS | 19.38 FPS | 31.10 FPS | +60.5% |
+
+특히 NMS / Threshold / Cleanup에서 큰 감소가 확인되었습니다.
+
+```text
+NMS
+15.65 ms
+   ↓
+3.18 ms
+
+Threshold
+7.83 ms
+   ↓
+3.21 ms
+
+Cleanup
+4.60 ms
+   ↓
+0.37 ms
+```
+
+반면 Gradient는 Pointer 적용 이후에도 약 `10 ms` 수준을 유지했습니다.
+
 ## 9. Optimization Roadmap
 
 ### Completed
